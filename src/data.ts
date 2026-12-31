@@ -34,6 +34,8 @@ export const district = store.district as {
   water: Record<string, Water>; harvest: Record<string, Record<string, [number, number, number | null]>>;
   hot: { total: number; sites: Spot[]; curve: [number, number, number][] };
 };
+/** Borders of the districts around: [code, English, Russian, Kazakh, longitude, latitude] */
+export const borders = store.borders as { lines: FeatureCollection; labels: [string, string, string, string, number, number][] } | undefined;
 export const hasData = !!(attrs && fields && layers && district);
 
 export const CROP_COLOR = ['#1f78b4', '#5aa02c', '#eba527', '#b9ac98'];

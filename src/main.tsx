@@ -15,7 +15,7 @@ const LAYERS: [Layer, Key][] = [['crop', 'lCrop'], ['growth', 'lGrowth'], ['wate
 function App() {
   const [lang, setL] = useState(getLang), [tab, setTab] = useState<'map' | 'report' | 'about'>('map');
   const [year, setYear] = useState<Year>(attrs.years[attrs.years.length - 1]), [layer, setLayer] = useState<Layer>('crop'), [only, setOnly] = useState<number | null>(null);
-  const [leaks, setLeaks] = useState(false), [sel, setSel] = useState<number | null>(null), [spot, setSpot] = useState<number | null>(null), [fly, setFly] = useState(0);
+  const [sat, setSat] = useState(false), [leaks, setLeaks] = useState(false), [sel, setSel] = useState<number | null>(null), [spot, setSpot] = useState<number | null>(null), [fly, setFly] = useState(0);
   const [notes, setNotes] = useState<Notes>(readNotes), [q, setQ] = useState(''), [miss, setMiss] = useState(''), [full, setFull] = useState(false);
 
   const sum = useMemo(() => {
@@ -86,11 +86,12 @@ function App() {
         {full && <p className="hint pad">{t('noSave')}</p>}
       </aside>
       <main>
-        <MapView year={year} layer={layer} only={only} sel={sel} pick={pick} fly={fly} leaks={leaks} spot={spot} pickSpot={i => { setSel(null); setSpot(i); }} on={tab === 'map'} />
+        <MapView year={year} layer={layer} only={only} sat={sat} sel={sel} pick={pick} fly={fly} leaks={leaks} spot={spot} pickSpot={i => { setSel(null); setSpot(i); }} on={tab === 'map'} />
         <div className="bar-top">
           <div className="tabs" role="group" aria-label={t('year')}>{attrs.years.map(y => <button key={y} aria-pressed={y === year} onClick={() => setYear(y)}>{y}</button>)}</div>
           <div className="tabs" role="group" aria-label={t('mapShows')}>{LAYERS.map(([l, k]) => <button key={l} aria-pressed={l === layer} onClick={() => pickLayer(l)}>{t(k)}</button>)}</div>
           <button className="toggle" aria-pressed={leaks} onClick={() => { setLeaks(!leaks); setSpot(null); }}>{t('leaks')}</button>
+          <button className="toggle" aria-pressed={sat} onClick={() => setSat(!sat)}>{t('satellite')}</button>
           <form onSubmit={find}><input id="find" value={q} onChange={e => { setQ(e.target.value); setMiss(''); }} placeholder={t('fieldNo')} aria-label={t('findLabel')} /><button>{t('find')}</button></form>
           {miss && <p className="miss" role="status">{miss}</p>}
         </div>

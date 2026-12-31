@@ -32,6 +32,7 @@ export function Field({ i, year, setYear, notes, setNote, close }: { i: number; 
       <button className="back" onClick={close}>← {t('back')}</button>
       <h1>{t('field', id)}</h1>
       <p><span className="chip" style={{ background: CROP_COLOR[cls] }} />{cropName}, {num(area, 1)} {t('ha')}{d.dbl[i] ? ', ' + t('twoCrops') : ''}</p>
+      <p className="hint">{t('exF')}</p>
       {d.prob[i] < 60 && <p className="hint">{t('uncertain', d.prob[i])}</p>}
     </header>
 
