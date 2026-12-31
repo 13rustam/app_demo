@@ -1,19 +1,26 @@
-"""Makes the example data of the demo. Everything here is INVENTED: no file is read.
+"""Makes the example values of the demo. Only the SHAPES are real, every value is INVENTED.
 
-    pip install numpy pandas
-    python make_demo_data.py          writes docs/data/*.js
+    pip install numpy pandas shapely
+    python make_demo_data.py
 
-The script draws an imaginary river, canals and fields, gives every field a crop rotation, and simulates satellite curves
-from simple season shapes plus random noise. Some fields get a "problem" (poor growth, a missed irrigation, late flooding),
-so that the warning rules have something to find. The warning rules are the same kind as in the original app: a field is
-compared with all fields of the same crop at the same time.
+READS   docs/data/fields.js, layers.js    outlines of fields, canals, river and district (Zhanakorgan, Kazakhstan), no values
+WRITES  docs/data/attrs.js, series_*.js, district.js, and the example field in layers.js
+
+Each field gets an invented crop rotation, and its satellite curves are simulated from simple season shapes plus random noise.
+Some fields get a "problem" (poor growth, a missed irrigation, late flooding), so that the warning rules have something to find.
+The rules are the same kind as in the original app: a field is compared with all fields of the same crop at the same time.
+No crop map, satellite measurement, water volume or statistic of the real district is used.
 """
 import base64
 import json
+import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import shapely
+import shapely.ops
+from shapely.geometry import shape as geom
 
 DEST = Path(__file__).resolve().parents[1] / "docs" / "data"
 rng = np.random.default_rng(7)
@@ -23,73 +30,27 @@ BINS = np.arange(6, 31)                                   # 10-day steps of the 
 SEASON = (15, 24)
 RICE_YIELD = {2023: 5.0, 2024: 5.3, 2025: 4.8}            # t/ha, invented
 NEED = {"Rice": 23000, "Alfalfa": 9500, "Grain maize": 7500, "Winter wheat": 5000, "Safflower": 4500, "Melons": 6000}   # m3/ha, round example values
-LAT0, LON0 = 44.6, 66.2                                   # an arbitrary point, used only to place the drawing and for the weather
-KX, KY = 111320 * np.cos(np.radians(LAT0)), 110950
+LAT0, LON0 = 43.75, 67.3
+KX, KY = 111320 * np.cos(np.radians(LAT0)), 110950           # metres per degree here
 
 
-# ------------------------------------------------------------------ the imaginary land
-def bend(s):
-    """Centre line of the main canal: metres along -> x, y and direction."""
-    x = s - 16000
-    y = 2600 * np.sin(s / 7800) - .32 * x
-    dy = 2600 / 7800 * np.cos(s / 7800) - .32
-    return x, y, np.arctan(dy)
+def read_js(name):
+    t = (DEST / name).read_text(encoding="utf-8")
+    return json.loads(t[re.search(r"\]\s*=\s*", t).end():].strip().rstrip(";"))
 
 
-def at(s, t):
-    """Point at s metres along the canal and t metres beside it."""
-    x, y, a = bend(np.asarray(s, float))
-    return x - t * np.sin(a), y + t * np.cos(a)
+def metres(g):
+    return shapely.transform(g, lambda q: (q - [LON0, LAT0]) * [KX, KY])
 
 
 def ll(x, y, nd=5):
     return [round(LON0 + float(x) / KX, nd), round(LAT0 + float(y) / KY, nd)]
 
 
-def smooth(n=24, size=5000):
+def smooth(n=40, size=9000):
     """A smooth random surface, about mean 0 and SD 1: neighbours are alike."""
     k, p, w = rng.normal(0, 1 / size, (n, 2)), rng.uniform(0, 2 * np.pi, n), rng.normal(0, 1, n)
     return lambda x, y: (np.cos(np.outer(x, k[:, 0]) + np.outer(y, k[:, 1]) + p) @ w) * np.sqrt(2 / n)
-
-
-def land():
-    fields, mid, dist, place = [], [], [], []
-    canals = [[ll(*at(s, 0)) for s in range(0, 32001, 400)]]
-    side = [(1500 * i + 700, sign) for i in range(21) for sign in (1, -1)]
-    reaches = []
-    for s0, sign in side:
-        length = rng.integers(8, 15) * 400 if sign > 0 else rng.integers(5, 10) * 400
-        pts = [at(s0, sign * t) for t in range(0, length + 1, 400)]
-        canals.append([ll(*p) for p in pts])
-        reaches.append((s0, sign, length))
-        for bank in (1, -1):                              # fields on both banks of the side canal
-            t = 160.0
-            while t < length - 80:
-                deep = rng.uniform(150, 330)
-                cuts = np.r_[25, np.sort(rng.uniform(170, 560, rng.integers(0, 3))), 715]
-                cuts = cuts[np.r_[True, np.diff(cuts) > 130]]
-                cuts[-1] = 715
-                for a, b in zip(cuts[:-1], cuts[1:]):
-                    if rng.random() < .10 + .25 * (t / length) ** 3:                    # gaps, more of them at the canal end
-                        continue
-                    g, j = 9, lambda: rng.normal(0, 7)
-                    q = [(s0 + bank * (a + g) + j(), t + g + j()), (s0 + bank * (b - g) + j(), t + g + j()),
-                         (s0 + bank * (b - g) + j(), t + deep - g + j()), (s0 + bank * (a + g) + j(), t + deep - g + j())]
-                    fields.append([at(u, sign * v) for u, v in q])
-                    mid.append(at(s0 + bank * (a + b) / 2, sign * (t + deep / 2)))
-                    dist.append((a + b) / 2)
-                    place.append((t / length, s0 / 32000))
-                t += deep + (45 if rng.random() < .25 else 0)
-    ss = np.arange(-1500, 33600, 300)
-    middle, wide = -5600 + 500 * np.sin(ss / 1500) + 260 * np.sin(ss / 610), 130 + 40 * np.sin(ss / 2300)
-    river = [ll(*at(s, m + w)) for s, m, w in zip(ss, middle, wide)] + [ll(*at(s, m - w)) for s, m, w in zip(ss[::-1], middle[::-1], wide[::-1])]
-    edge = [ll(*at(s, 6900 + 350 * np.sin(s / 2900))) for s in range(-1500, 33601, 700)] + [ll(*at(s, -6900 + 250 * np.sin(s / 2100))) for s in range(33600, -1501, -700)]
-    return fields, np.array(mid), np.array(dist), np.array(place), canals, river, edge, reaches
-
-
-def area(p):
-    x, y = np.array(p).T
-    return abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))) / 2e4
 
 
 # ------------------------------------------------------------------ season curves
@@ -174,23 +135,23 @@ def write_js(name, key, obj):
     (DEST / name).write_text(f'(window.APP_DATA=window.APP_DATA||{{}})["{key}"]={text};\n', encoding="utf-8")
 
 
-def shape(kind, coords, **more):
-    return {"type": "Feature", "properties": {}, "geometry": {"type": kind, "coordinates": coords}} | more
-
-
 def ints(v, nd=0):
     return [None if pd.isna(x) else (round(float(x), nd) if nd else int(round(x))) for x in v]
 
 
 # ------------------------------------------------------------------ main
 def main():
-    polys, mid, dist, place, canals, river, edge, reaches = land()
-    n, ha = len(polys), np.array([area(p) for p in polys])
+    layers = read_js("layers.js")
+    polys = [metres(geom(f["geometry"])) for f in read_js("fields.js")["features"]]
+    canals = [q for f in layers["canals"]["features"] for q in shapely.get_parts(metres(geom(f["geometry"])))]
+    river = shapely.union_all([metres(geom(f["geometry"])).buffer(0) for f in layers["river"]["features"]])
+    n, ha = len(polys), np.array([p.area for p in polys]) / 1e4
+    mid = np.array([p.representative_point().coords[0] for p in polys])
     x, y = mid.T
-    soil, damp, luck = smooth()(x, y), smooth(size=3500)(x, y), smooth(size=2500)(x, y)
-    tail = place[:, 0]                                    # 0 = head of the side canal, 1 = its end
+    canal = shapely.distance(shapely.points(mid), shapely.union_all(canals))
+    soil, damp, luck, far = smooth()(x, y), smooth(size=6000)(x, y), smooth(size=4000)(x, y), smooth(size=7000)(x, y)
+    tail = 1 / (1 + np.exp(-(far + np.clip(canal, 0, 3000) / 1500 - .9)))                 # 0 = good water supply, 1 = poor
     hand = np.clip(.75 + .35 * damp + rng.normal(0, .15, n), .05, 2.5)
-    canal = dist + np.where(rng.random(n) < .06, 500, 0)
 
     # crop rotation: alfalfa stays for years, rice likes the head of the canal, fallow is at the end
     cls = np.zeros((3, n), int)
@@ -206,7 +167,7 @@ def main():
 
     attrs = {"years": YEARS, "classes": CLASSES, "bins": BINS.tolist(), "season": SEASON, "riceYield": RICE_YIELD, "need": NEED,
              "id": [str(1000 + i) for i in range(n)], "area": ints(ha, 2), "lon": ints(LON0 + x / KX, 4), "lat": ints(LAT0 + y / KY, 4),
-             "canal": ints(canal), "hand": ints(hand, 2), "elev": ints(170 + x / 6000), "y": {}}
+             "canal": ints(canal), "hand": ints(hand, 2), "elev": [170] * n, "y": {}}
     water, harvest, pct_all = {}, {}, []
     for j, yr in enumerate(YEARS):
         c = cls[j]
@@ -262,38 +223,37 @@ def main():
     always = (cls < 3).all(axis=0) & (np.nan_to_num(np.array(pct_all), nan=100) <= 15).all(axis=0)
     attrs["always"] = always.astype(int).tolist()
 
-    # canal sections to inspect: invented, spread over the side canals
-    sites = []
-    pickd = rng.choice(len(reaches), 14, replace=False)
-    for q in pickd:
-        s0, sign, length = reaches[q]
-        t0 = rng.integers(1, max(2, length // 400 - 4)) * 400
-        t1 = min(length, t0 + rng.integers(2, 5) * 400)
-        cx, cy = at(s0, sign * (t0 + t1) / 2)
-        near = np.hypot(x - cx, y - cy) < 300 + (t1 - t0) / 2
-        band = near & (dist < 300)
-        farm, rice = ha[band].sum(), (ha * (cls == 0).mean(axis=0))[band].sum()
-        land_, share = rng.uniform(25, 60), rng.integers(52, 84)
-        lo, la = ll(cx, cy)
-        sites.append({"lat": la, "lon": lo, "km": round((t1 - t0) / 1000, 1), "land": round(land_), "wet": round(land_ * share / 100), "share": int(share), "all3": int(share * rng.uniform(.4, .8)),
-                      "fields": int(band.sum()), "fieldHa": round(farm), "riceHa": round(rice), "marked": int(rng.random() < .3), "river": round(abs(sign * (t0 + t1) / 2 + 5600)),
-                      "lines": [[ll(*at(s0, sign * t)) for t in range(t0, t1 + 1, 100)]]})
-    sites.sort(key=lambda r: -r["wet"])
+    # canal sections to inspect: invented, at random places on canals beside fields
+    sites, points = [], shapely.points(mid)
+    for _ in range(4000):
+        c = canals[rng.integers(len(canals))]
+        size = rng.uniform(700, 2200)
+        if c.length < size or len(sites) == 24:
+            continue
+        a = rng.uniform(0, c.length - size)
+        part = shapely.ops.substring(c, a, a + size)
+        m = part.interpolate(.5, normalized=True)
+        if any(np.hypot(m.x - q["xy"][0], m.y - q["xy"][1]) < 3500 for q in sites):
+            continue
+        band = shapely.distance(points, part) < 300
+        farm = ha[band].sum()
+        if farm < 25:
+            continue
+        rice, land_, share = (ha * (cls == 0).mean(axis=0))[band].sum(), rng.uniform(25, 60), rng.integers(52, 84)
+        lo, la = ll(m.x, m.y)
+        sites.append({"xy": (m.x, m.y), "lat": la, "lon": lo, "km": round(size / 1000, 1), "land": round(land_), "wet": round(land_ * share / 100), "share": int(share), "all3": int(share * rng.uniform(.4, .8)),
+                      "fields": int(band.sum()), "fieldHa": round(farm), "riceHa": round(rice), "marked": int(rng.random() < .3), "river": round(part.distance(river)),
+                      "lines": [[ll(*q) for q in part.simplify(5).coords]]})
+    sites = sorted(({k: v for k, v in q.items() if k != "xy"} for q in sites), key=lambda q: -q["wet"])
     curve = [[40, 100, 34.0], [100, 300, 26.0], [300, 700, 17.0], [700, 1500, 11.0], [1500, 3000, 8.0]]
 
     # a good first field to open: rice, a warning in the last year, middle size
     d = attrs["y"][2025]
-    ok = [i for i in range(n) if d["cls"][i] == 0 and d["hot"][0][i] and ha[i] > 4]
+    ok = [i for i in range(n) if d["cls"][i] == 0 and d["hot"][0][i] and ha[i] > 5 and canal[i] < 400 and d["prob"][i] > 80]
     example = ok[0] if ok else 0
-    pts = np.array(edge)
     write_js("attrs.js", "attrs", attrs)
-    write_js("fields.js", "fields", {"type": "FeatureCollection", "features": [shape("Polygon", [[ll(*q) for q in p + p[:1]]], id=i) for i, p in enumerate(polys)]})
     write_js("district.js", "district", {"water": water, "harvest": harvest, "hot": {"total": len(sites), "sites": sites, "curve": curve}})
-    write_js("layers.js", "layers", {
-        "canals": {"type": "FeatureCollection", "features": [shape("LineString", c) for c in canals]},
-        "river": {"type": "FeatureCollection", "features": [shape("Polygon", [river + river[:1]])]},
-        "district": {"type": "FeatureCollection", "features": [shape("Polygon", [edge + edge[:1]])]},
-        "view": [*pts.min(axis=0).tolist(), *pts.max(axis=0).tolist()], "weather": [LAT0, LON0], "example": example})
+    write_js("layers.js", "layers", layers | {"example": example})
     print(n, "fields", round(ha.sum()), "ha; weak every year", always.sum(), "; example field", attrs["id"][example])
 
 
